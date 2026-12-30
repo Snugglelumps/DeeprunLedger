@@ -1,7 +1,7 @@
--- Deeprun Ledger: the settings, in the header of the Personnel tab
+-- Deeprun Ledger: the settings, in the header of the Personnel page
 -- The guild's tithe rate, weekly custom tithe limit and start level. Save sends them to every
 -- ledger and tithe online in a RDY (Ready.lua), and they're the newest from then on.
--- They're filled in with the current settings each time the tab opens.
+-- They're filled in with the current settings each time the page opens.
 -- The bell checkbox is only yours. It's saved when you click it, not sent to anyone.
 --
 --   Tithe rate [  ]   Custom limit (g) [  ]   Start level [  ]   [Save]

@@ -1,19 +1,13 @@
--- Deeprun Ledger: the Personnel tab, its own side tab under the Ledger's
+-- Deeprun Ledger: the Personnel page, behind the Personnel button on the Ledger's page
 -- The settings along the top (settings_ui.lua), and under them every account as a tree:
--- the account under its main's name, then each of its characters, latest seen first.
--- Dots show who's online right now (Accounts.lua). Right-click a character to make it the main.
+-- the account under its main's name with its ID, then each of its characters, main first.
+-- Right-click a character to make it the main. Who's online and when is in the Ring.
 --
---   (dot) Snuggyl Lumps   aa04-1ce814                          2 characters
---         (dot) Snuggyl Lumps   main                  last seen Nov 14, 09:12PM
---         (dot) Snuggyl Alt                           last seen Nov 13, 08:40PM
+--   Snuggyl Lumps   aa04-1ce814                          2 characters
+--       Snuggyl Lumps   main
+--       Snuggyl Alt
 
 local addon_name, shared = ...
-
-local dot_textures = {
-    green = "Interface\\COMMON\\Indicator-Green",
-    yellow = "Interface\\COMMON\\Indicator-Yellow",
-    gray = "Interface\\COMMON\\Indicator-Gray",
-}
 
 local page = nil
 local scroll_child = nil
@@ -51,11 +45,7 @@ local function getTreeRow(row_number)
                 { account_id = self.account_id, character = self.character })
         end)
 
-        row.dot = row:CreateTexture(nil, "OVERLAY")
-        row.dot:SetSize(12, 12)
-
         row.name_label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        row.name_label:SetPoint("LEFT", row.dot, "RIGHT", 6, 0)
 
         row.note_label = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
         row.note_label:SetPoint("LEFT", row.name_label, "RIGHT", 10, 0)
@@ -76,9 +66,7 @@ local function showAccountRow(row, account_id, main, character_count)
     row.account_id = account_id
     row.character = nil
 
-    row.dot:SetPoint("LEFT", row, "LEFT", 8, 0)
-    row.dot:SetTexture(dot_textures[shared.accountStatus(account_id)])
-
+    row.name_label:SetPoint("LEFT", row, "LEFT", 8, 0)
     row.name_label:SetText(main)
     row.name_label:SetTextColor(1, 0.82, 0)
     row.note_label:SetText(account_id)
@@ -91,13 +79,11 @@ local function showAccountRow(row, account_id, main, character_count)
 end
 
 
-local function showCharacterRow(row, account_id, character, last_seen, is_main)
+local function showCharacterRow(row, account_id, character, is_main)
     row.account_id = account_id
     row.character = character
 
-    row.dot:SetPoint("LEFT", row, "LEFT", 28, 0)
-    row.dot:SetTexture(dot_textures[shared.characterStatus(account_id, character)])
-
+    row.name_label:SetPoint("LEFT", row, "LEFT", 28, 0)
     row.name_label:SetText(character)
     row.name_label:SetTextColor(1, 1, 1)
 
@@ -107,11 +93,11 @@ local function showCharacterRow(row, account_id, character, last_seen, is_main)
         row.note_label:SetText("")
     end
 
-    row.right_label:SetText("last seen " .. date("%b %d, %I:%M%p", last_seen))
+    row.right_label:SetText("")
 end
 
 
--- Accounts by their main's name, each followed by its characters, latest seen first
+-- Accounts by their main's name, each followed by its characters: the main, then by name
 function shared.showPersonnel()
     if page == nil or not page:IsVisible() then
         return
@@ -127,12 +113,16 @@ function shared.showPersonnel()
     for account_id, characters in pairs(tithe_ledger.accounts) do
         local account = { account_id = account_id, main = shared.accountMain(account_id, gold_by_name), characters = {} }
 
-        for character, last_seen in pairs(characters) do
-            table.insert(account.characters, { name = character, last_seen = last_seen })
+        for character in pairs(characters) do
+            table.insert(account.characters, character)
         end
 
         table.sort(account.characters, function(first, second)
-            return first.last_seen > second.last_seen
+            if (first == account.main) ~= (second == account.main) then
+                return first == account.main
+            end
+
+            return first < second
         end)
 
         table.insert(accounts, account)
@@ -155,8 +145,7 @@ function shared.showPersonnel()
 
         for _, character in ipairs(account.characters) do
             row_number = row_number + 1
-            showCharacterRow(getTreeRow(row_number), account.account_id, character.name,
-                character.last_seen, character.name == account.main)
+            showCharacterRow(getTreeRow(row_number), account.account_id, character, character == account.main)
         end
     end
 
@@ -188,7 +177,6 @@ function shared.buildPersonnelPage(parent)
     hint:SetText("Right-click a character to make it the main")
 
     shared.makeHeading(accounts_box, "Account and characters", "LEFT", 16)
-    shared.makeHeading(accounts_box, "Last seen", "RIGHT", -44)
 
     scroll_child = shared.makeScrollList(accounts_box)
 

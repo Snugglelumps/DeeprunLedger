@@ -1,6 +1,7 @@
 -- Deeprun Ledger: accounts, to tie alts together
 -- Every tithe answers RDY with ACC|<account id>. We record the character under that ID with the time.
--- Every ledger listens, the quiet ones too, so everyone's Personnel tab works.
+-- Every ledger listens, the quiet ones too, so everyone's Personnel page works.
+-- The times are how the gist merges two ledgers. The Ring shows them as activity; the Ledger doesn't.
 --
 -- An account's main is the character promoted last. If nobody's been promoted, it's the
 -- character who's paid the most gold. Promoting never removes anything, it just writes a newer time.
@@ -8,17 +9,8 @@
 -- Saved in tithe_ledger (see DeeprunLedger.toc), and shared through the gist by the sync app:
 --   accounts  { [account id] = { [character] = last time it sent ACC } }
 --   mains     { [account id] = { [character] = time it was promoted } }   the latest is the main
---
--- Not saved, for the status dots: when each character was last heard this session.
--- A /reload clears it.
 
 local addon_name, shared = ...
-
--- Settings
--- Tithes answer every RDY, so a character online is heard about this often. One and a half RDYs.
-local green_window_seconds = shared.ready_every_seconds * 1.5
-
-local heard_this_session = {}   -- [character] = GetServerTime() of its last ACC
 
 
 function shared.heardAccount(message, sender)
@@ -33,7 +25,6 @@ function shared.heardAccount(message, sender)
     end
 
     tithe_ledger.accounts[account_id][sender] = GetServerTime()
-    heard_this_session[sender] = GetServerTime()
 end
 
 
@@ -88,59 +79,6 @@ function shared.accountMain(account_id, gold_by_name)
     end
 
     return main
-end
-
-
-------------------------------------------------------------
--- Status dots
-------------------------------------------------------------
-
--- "green": the latest heard on its account, heard inside the green window.
--- "yellow": heard this session, but not lately, or another character on the account came after it.
--- "gray": not heard this session.
--- WoW only lets one character per account be online, so only one per account can be green.
-function shared.characterStatus(account_id, character)
-    local heard = heard_this_session[character]
-
-    if heard == nil then
-        return "gray"
-    end
-
-    if GetServerTime() - heard > green_window_seconds then
-        return "yellow"
-    end
-
-    for other_character in pairs(tithe_ledger.accounts[account_id]) do
-        local other_heard = heard_this_session[other_character]
-
-        if other_heard ~= nil and other_heard > heard then
-            return "yellow"
-        end
-    end
-
-    return "green"
-end
-
-
--- The same colour as its latest heard character, or gray if none have been heard
-function shared.accountStatus(account_id)
-    local latest_character = nil
-    local latest_heard = 0
-
-    for character in pairs(tithe_ledger.accounts[account_id]) do
-        local heard = heard_this_session[character]
-
-        if heard ~= nil and heard > latest_heard then
-            latest_character = character
-            latest_heard = heard
-        end
-    end
-
-    if latest_character == nil then
-        return "gray"
-    end
-
-    return shared.characterStatus(account_id, latest_character)
 end
 
 

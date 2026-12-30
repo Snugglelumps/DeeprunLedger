@@ -14,6 +14,12 @@ local addon_name, shared = ...
 -- Same number as the sync app's interval. Change both together.
 local sync_interval_seconds = 600
 
+-- The eye button beside Blizzard's arrow and X. Theirs are 28 by 28, but the eye's art has more
+-- empty space around it, mostly above and below, so it's bigger to come out looking the same.
+local eye_button_width = 29
+local eye_button_height = 29
+local eye_button_up = 0.5
+
 -- tithe_ledger is saved account-wide (see DeeprunLedger.toc):
 --   data    one row per deposit:
 --     { transactionID = "<time>|<base64>", name = "First Last", time = <seconds>,
@@ -207,11 +213,14 @@ end
 --   [Week] [Prev week] [Month] [All]   [start date] to [end date] [Go]
 --   Totals:   each player in the range, biggest first (scrolls)
 --   Payments: every tithe in the range, newest first (scrolls)
+--   The eye in the guild window's top bar switches between this and Personnel
 ------------------------------------------------------------
 
-local main_frame = nil
+local ledger_page = nil     -- the page on the guild window, holding the two below, one at a time
+local main_frame = nil      -- Tithes: the ranges, totals and payments
+local personnel_frame = nil -- Personnel (Personnel.lua)
 local ledger_tab = nil
-local personnel_tab = nil
+local switch_button = nil   -- the icon that switches between the two
 
 -- Range controls
 local week_button = nil
@@ -551,13 +560,13 @@ local yellow_dot = "Interface\\COMMON\\Indicator-Yellow"
 local gray_dot = "Interface\\COMMON\\Indicator-Gray"
 
 
--- Is this other ledger the one answering? It's the one we stood down for, until our stand-down runs out.
+-- Is this other ledger the one answering? It was the oldest at the last roll call (Ready.lua).
 local function isAnsweringLedger(ledger)
     return not shared.isAnswering() and ledger.name == shared.answering_ledger
 end
 
 
--- Every online ledger sends RDY or SBY about every 4 minutes, so 5 minutes of quiet means it's gone
+-- Every online ledger sends SBY about every 4 minutes, so 5 minutes of quiet means it's gone
 local function isOnline(ledger)
     return GetServerTime() - ledger.last_heard < 300
 end
@@ -591,30 +600,48 @@ function shared.showLedgerStatus()
 end
 
 
+-- How long a ledger's been on, like "2h 14m". One from before the roll call doesn't say.
+local function timeOnText(logged_on)
+    if logged_on == nil then
+        return "old version"
+    end
+
+    local minutes = math.floor((GetServerTime() - logged_on) / 60)
+    return "on for " .. math.floor(minutes / 60) .. "h " .. minutes % 60 .. "m"
+end
+
+
+-- Who's answering, how long each ledger's been on, and when they last worked it out
 local function showStatusTooltip(frame)
     GameTooltip:SetOwner(frame, "ANCHOR_BOTTOMLEFT")
     GameTooltip:SetText("Ledgers")
 
     if shared.isAnswering() then
-        GameTooltip:AddLine("You: answering", 0.25, 0.8, 0.4)
+        GameTooltip:AddLine("You: " .. timeOnText(shared.logged_on) .. ", answering", 0.25, 0.8, 0.4)
     else
-        GameTooltip:AddLine("You: standing down", 1, 0.82, 0)
+        GameTooltip:AddLine("You: " .. timeOnText(shared.logged_on) .. ", standing by", 1, 0.82, 0)
     end
 
     for _, ledger in ipairs(shared.other_ledgers) do
-        local heard_text = ledger.name .. ": last heard " .. date("%I:%M%p", ledger.last_heard)
+        local time_on_text = ledger.name .. ": " .. timeOnText(ledger.logged_on)
 
         if not isOnline(ledger) then
-            GameTooltip:AddLine(heard_text .. ", gone", 0.6, 0.6, 0.6)
+            GameTooltip:AddLine(ledger.name .. ": gone, last heard " .. date("%I:%M%p", ledger.last_heard), 0.6, 0.6, 0.6)
         elseif isAnsweringLedger(ledger) then
-            GameTooltip:AddLine(heard_text .. ", answering", 0.25, 0.8, 0.4)
+            GameTooltip:AddLine(time_on_text .. ", answering", 0.25, 0.8, 0.4)
         else
-            GameTooltip:AddLine(heard_text .. ", standing by", 1, 0.82, 0)
+            GameTooltip:AddLine(time_on_text .. ", standing by", 1, 0.82, 0)
         end
     end
 
     if #shared.other_ledgers < 2 then
         GameTooltip:AddLine("Gray: no other ledger heard yet this session", 0.6, 0.6, 0.6)
+    end
+
+    if shared.last_roll_call == nil then
+        GameTooltip:AddLine("No roll call yet", 0.6, 0.6, 0.6)
+    else
+        GameTooltip:AddLine("Last roll call: " .. date("%I:%M%p", shared.last_roll_call), 0.6, 0.6, 0.6)
     end
 
     GameTooltip:Show()
@@ -752,10 +779,68 @@ shared.makeHeading = makeHeading
 shared.makeScrollList = makeScrollList
 
 
--- The Ledger's page on the guild window (DeeprunShared.lua), about 635 by 377.
+-- The eye is open on Tithes and crossed out on Personnel. Hovering names the page it switches to.
+local function showTithes()
+    personnel_frame:Hide()
+    main_frame:Show()
+    switch_button:SetButtonArtKit("128-redbutton-visibilityon")
+    switch_button.tooltip = "Personnel"
+end
+
+
+local function showPersonnelPage()
+    main_frame:Hide()
+    personnel_frame:Show()
+    switch_button:SetButtonArtKit("128-redbutton-visibilityoff")
+    switch_button.tooltip = "Tithes"
+end
+
+
+local function showSwitchTooltip()
+    GameTooltip:SetOwner(switch_button, "ANCHOR_TOP")
+    GameTooltip:SetText(switch_button.tooltip)
+    GameTooltip:Show()
+end
+
+
+-- Blizzard's red eye button in the guild window's top bar, left of their arrow and X.
+-- Above the bar's own art, which sits at level 510. It only shows while our page is up.
+local function buildSwitchButton()
+    switch_button = CreateFrame("Button", nil, ledger_page, "UIButtonTemplate")
+    switch_button:SetSize(eye_button_width, eye_button_height)
+    switch_button:SetPoint("RIGHT", CommunitiesFrame.MaximizeMinimizeFrame, "LEFT", 1, eye_button_up)
+    switch_button:SetFrameLevel(511)
+
+    switch_button:SetOnClickHandler(function()
+        if personnel_frame:IsShown() then
+            showTithes()
+        else
+            showPersonnelPage()
+        end
+
+        -- The mouse is still on it, so the tooltip changes with the page
+        showSwitchTooltip()
+    end)
+    switch_button:SetScript("OnEnter", showSwitchTooltip)
+    switch_button:SetScript("OnLeave", GameTooltip_Hide)
+end
+
+
+local function buildPersonnelPage()
+    personnel_frame = CreateFrame("Frame", nil, ledger_page)
+    personnel_frame:SetAllPoints()
+    personnel_frame:Hide()
+
+    shared.buildPersonnelPage(personnel_frame)
+end
+
+
+-- The Tithes page, about 635 by 377.
 -- Opening it fills in this week the first time, then keeps whatever range was picked.
-local function buildLedgerPage()
-    main_frame = shared.makeGuildPage()
+local function buildTithesPage()
+    main_frame = CreateFrame("Frame", nil, ledger_page)
+    main_frame:SetAllPoints()
+
     main_frame:SetScript("OnShow", function()
         if start_date_field:GetText() == "" then
             fillWeek()
@@ -895,7 +980,7 @@ function shared.refreshIfOpen()
         return
     end
 
-    if main_frame:IsShown() then
+    if main_frame:IsVisible() then
         refreshView()
     end
 end
@@ -969,24 +1054,24 @@ local function buildSeenTransactionIDs()
 end
 
 
--- Two side tabs, Tithes then Personnel, under Tithe's tab if Tithe's installed, otherwise in its place
-local function createLedgerTabsAndPages()
+-- One side tab, under Tithe's if Tithe's installed, otherwise in its place.
+-- Its page holds Tithes and Personnel, and opens on Tithes.
+local function createLedgerTabAndPage()
     local slot = 1
     if C_AddOns.IsAddOnLoaded("DeeprunTithe") then
         slot = 2
     end
 
+    ledger_page = shared.makeGuildPage()
+    buildTithesPage()
+    buildPersonnelPage()
+    buildSwitchButton()
+    showTithes()
+
     -- The version is ## Version: in DeeprunLedger.toc. The sync app checks the same number.
     local version = C_AddOns.GetAddOnMetadata(addon_name, "Version")
-
-    buildLedgerPage()
     ledger_tab = shared.makeGuildTab(slot, "Interface\\Icons\\INV_Misc_Book_09",
-        "Deeprun Ledger " .. version .. ": Tithes", main_frame)
-
-    local personnel_page = shared.makeGuildPage()
-    shared.buildPersonnelPage(personnel_page)
-    personnel_tab = shared.makeGuildTab(slot + 1, "Interface\\Icons\\INV_Misc_Book_11",
-        "Deeprun Ledger " .. version .. ": Personnel", personnel_page)
+        "Deeprun Ledger " .. version, ledger_page)
 end
 
 
@@ -1058,13 +1143,13 @@ ledger_events:SetScript("OnEvent", function(self, event, ...)
 
         -- The guild window may have loaded already, before we were listening
         if C_AddOns.IsAddOnLoaded("Blizzard_Communities") then
-            createLedgerTabsAndPages()
+            createLedgerTabAndPage()
         end
 
     -- Only after login, so Tithe has loaded by then if it's installed.
     -- Before login, the PLAYER_LOGIN above does it.
     elseif event == "ADDON_LOADED" and ... == "Blizzard_Communities" and IsLoggedIn() then
-        createLedgerTabsAndPages()
+        createLedgerTabAndPage()
 
     elseif event == "CHAT_MSG_ADDON" then
         local message_prefix, message, channel, sender = ...
@@ -1091,6 +1176,6 @@ SlashCmdList["DEEPRUNLEDGER"] = function(typed_text)
     shared.openLedger()
 
     if typed_text == "settings" then
-        shared.pickGuildTab(personnel_tab)
+        showPersonnelPage()
     end
 end
